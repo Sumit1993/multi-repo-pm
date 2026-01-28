@@ -1,0 +1,337 @@
+{
+  "name": "multi-repo-pm",
+  "displayName": "Multi-Repo Package Manager",
+  "description": "Run npm/yarn/pnpm/bun/ncu operations across multiple repositories with auto-detection",
+  "version": "0.1.0",
+  "publisher": "Sumit1993",
+  "author": {
+    "name": "Sumit1993",
+    "url": "https://github.com/Sumit1993"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sumit1993/multi-repo-pm.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Sumit1993/multi-repo-pm/issues"
+  },
+  "homepage": "https://github.com/Sumit1993/multi-repo-pm#readme",
+  "icon": "images/icon.png",
+  "engines": {
+    "vscode": "^1.108.1"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Multi-Repo Package Manager",
+      "properties": {
+        "multiRepoPM.preferredPackageManager": {
+          "type": "string",
+          "enum": ["auto", "npm", "yarn", "pnpm", "bun"],
+          "default": "auto",
+          "description": "Preferred package manager. 'auto' detects from lock files."
+        },
+        "multiRepoPM.parallelExecution": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run commands in parallel across packages (faster but mixed output)."
+        },
+        "multiRepoPM.showVersionInfo": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show package version in tree view."
+        },
+        "multiRepoPM.additionalArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Additional arguments to pass to all commands."
+        },
+        "multiRepoPM.promptForArgs": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show optional prompt for additional arguments before running commands. Press Enter to skip."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "multi-repo-pm.findPackage",
+        "title": "Multi-Repo: Find Package",
+        "icon": "$(search)"
+      },
+      {
+        "command": "multi-repo-pm.install",
+        "title": "Multi-Repo: Install",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "multi-repo-pm.ci",
+        "title": "Multi-Repo: Clean Install (ci)",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "multi-repo-pm.outdated",
+        "title": "Multi-Repo: Check Outdated",
+        "icon": "$(versions)"
+      },
+      {
+        "command": "multi-repo-pm.update",
+        "title": "Multi-Repo: Update Packages",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "multi-repo-pm.ncu",
+        "title": "Multi-Repo: Check Updates (ncu)",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "multi-repo-pm.ncuUpgrade",
+        "title": "Multi-Repo: Upgrade package.json (ncu -u)",
+        "icon": "$(arrow-circle-up)"
+      },
+      {
+        "command": "multi-repo-pm.audit",
+        "title": "Multi-Repo: Security Audit",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "multi-repo-pm.runScript",
+        "title": "Multi-Repo: Run Script",
+        "icon": "$(play)"
+      },
+      {
+        "command": "multi-repo-pm.customCommand",
+        "title": "Multi-Repo: Run Custom Command",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "multi-repo-pm.showVersions",
+        "title": "Multi-Repo: Show Environment Info",
+        "icon": "$(info)"
+      },
+      {
+        "command": "multi-repo-pm.refresh",
+        "title": "Refresh Packages",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "multi-repo-pm.selectAll",
+        "title": "Select All",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "multi-repo-pm.deselectAll",
+        "title": "Deselect All",
+        "icon": "$(close-all)"
+      },
+      {
+        "command": "multi-repo-pm.installSingle",
+        "title": "Install",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "multi-repo-pm.outdatedSingle",
+        "title": "Check Outdated",
+        "icon": "$(versions)"
+      },
+      {
+        "command": "multi-repo-pm.ncuSingle",
+        "title": "Check Updates (ncu)",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "multi-repo-pm.auditSingle",
+        "title": "Security Audit",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "multi-repo-pm.runScriptSingle",
+        "title": "Run Script",
+        "icon": "$(play)"
+      },
+      {
+        "command": "multi-repo-pm.customCommandSingle",
+        "title": "Run Custom Command",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "multi-repo-pm.openTerminal",
+        "title": "Open Terminal Here",
+        "icon": "$(terminal-bash)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "multi-repo-pm",
+          "title": "Multi-Repo PM",
+          "icon": "images/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "multi-repo-pm": [
+        {
+          "id": "multiRepoPackages",
+          "name": "Packages",
+          "contextualTitle": "Multi-Repo Packages"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "multi-repo-pm.findPackage",
+          "when": "view == multiRepoPackages",
+          "group": "navigation@1"
+        },
+        {
+          "command": "multi-repo-pm.install",
+          "when": "view == multiRepoPackages",
+          "group": "navigation@2"
+        },
+        {
+          "command": "multi-repo-pm.runScript",
+          "when": "view == multiRepoPackages",
+          "group": "navigation@3"
+        },
+        {
+          "command": "multi-repo-pm.refresh",
+          "when": "view == multiRepoPackages",
+          "group": "navigation@4"
+        },
+        {
+          "command": "multi-repo-pm.ci",
+          "when": "view == multiRepoPackages",
+          "group": "commands@1"
+        },
+        {
+          "command": "multi-repo-pm.outdated",
+          "when": "view == multiRepoPackages",
+          "group": "commands@2"
+        },
+        {
+          "command": "multi-repo-pm.update",
+          "when": "view == multiRepoPackages",
+          "group": "commands@3"
+        },
+        {
+          "command": "multi-repo-pm.ncu",
+          "when": "view == multiRepoPackages",
+          "group": "commands@4"
+        },
+        {
+          "command": "multi-repo-pm.ncuUpgrade",
+          "when": "view == multiRepoPackages",
+          "group": "commands@5"
+        },
+        {
+          "command": "multi-repo-pm.audit",
+          "when": "view == multiRepoPackages",
+          "group": "commands@6"
+        },
+        {
+          "command": "multi-repo-pm.customCommand",
+          "when": "view == multiRepoPackages",
+          "group": "commands@7"
+        },
+        {
+          "command": "multi-repo-pm.showVersions",
+          "when": "view == multiRepoPackages",
+          "group": "commands@8"
+        },
+        {
+          "command": "multi-repo-pm.selectAll",
+          "when": "view == multiRepoPackages",
+          "group": "selection@1"
+        },
+        {
+          "command": "multi-repo-pm.deselectAll",
+          "when": "view == multiRepoPackages",
+          "group": "selection@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "multi-repo-pm.installSingle",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "inline@1"
+        },
+        {
+          "command": "multi-repo-pm.runScriptSingle",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "inline@2"
+        },
+        {
+          "command": "multi-repo-pm.openTerminal",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "inline@3"
+        },
+        {
+          "command": "multi-repo-pm.installSingle",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "1_install@1"
+        },
+        {
+          "command": "multi-repo-pm.outdatedSingle",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "2_check@1"
+        },
+        {
+          "command": "multi-repo-pm.ncuSingle",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "2_check@2"
+        },
+        {
+          "command": "multi-repo-pm.auditSingle",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "2_check@3"
+        },
+        {
+          "command": "multi-repo-pm.runScriptSingle",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "3_run@1"
+        },
+        {
+          "command": "multi-repo-pm.customCommandSingle",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "3_run@2"
+        },
+        {
+          "command": "multi-repo-pm.openTerminal",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "4_terminal@1"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run package",
+    "compile": "webpack",
+    "watch": "webpack --watch",
+    "package": "webpack --mode production --devtool hidden-source-map",
+    "compile-tests": "tsc -p . --outDir out",
+    "watch-tests": "tsc -p . -w --outDir out",
+    "pretest": "npm run compile-tests && npm run compile && npm run lint",
+    "lint": "eslint src",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.108.1",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "22.x",
+    "typescript-eslint": "^8.52.0",
+    "eslint": "^9.39.2",
+    "typescript": "^5.9.3",
+    "ts-loader": "^9.5.4",
+    "webpack": "^5.104.1",
+    "webpack-cli": "^6.0.1",
+    "@vscode/test-cli": "^0.0.12",
+    "@vscode/test-electron": "^2.5.2"
+  }
+}
