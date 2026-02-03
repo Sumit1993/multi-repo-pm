@@ -59,13 +59,6 @@ class PackageTreeItem extends vscode.TreeItem {
         
         // Set resource URI for the folder
         this.resourceUri = vscode.Uri.file(packageInfo.path);
-        
-        // Click to reveal in explorer
-        this.command = {
-            command: 'multi-repo-pm.revealInExplorer',
-            title: 'Reveal in Explorer',
-            arguments: [packageInfo]
-        };
     }
 }
 
@@ -80,20 +73,23 @@ function getPackageManagerIcon(pm: PackageManager): string {
 
 /**
  * Check if a package.json is a valid npm package (not just a React Native/Expo app.json style)
- * Valid packages should have at least one of: version, dependencies, devDependencies, scripts
+ * Valid packages should have at least one of: valid version, dependencies, devDependencies, scripts
  */
 function isValidPackageJson(pkgPath: string): boolean {
     try {
         const packageJson = JSON.parse(fs.readFileSync(path.join(pkgPath, 'package.json'), 'utf8'));
         
-        // Must have at least one of these properties to be considered a valid npm package
-        const hasVersion = !!packageJson.version;
+        // Check if version is a valid semver-like string (must start with a digit or v)
+        const hasValidVersion = packageJson.version && 
+            typeof packageJson.version === 'string' && 
+            /^v?\d+(\.\d+)?(\.\d+)?/.test(packageJson.version.trim());
+        
         const hasDependencies = packageJson.dependencies && Object.keys(packageJson.dependencies).length > 0;
         const hasDevDependencies = packageJson.devDependencies && Object.keys(packageJson.devDependencies).length > 0;
         const hasScripts = packageJson.scripts && Object.keys(packageJson.scripts).length > 0;
         const hasPeerDependencies = packageJson.peerDependencies && Object.keys(packageJson.peerDependencies).length > 0;
         
-        return hasVersion || hasDependencies || hasDevDependencies || hasScripts || hasPeerDependencies;
+        return hasValidVersion || hasDependencies || hasDevDependencies || hasScripts || hasPeerDependencies;
     } catch {
         return false;
     }
@@ -249,30 +245,362 @@ class PackageTreeDataProvider implements vscode.TreeDataProvider<PackageInfo> {
             return [];
         }
 
-        const rootPackages: PackageInfo[] = [];
-
+        console.log(`[DEBUG] Starting package discovery...`);
+        
+        // Find all git repositories first
+        const allGitRepos: string[] = [];
         for (const folder of workspaceFolders) {
-            const packageJsonPath = path.join(folder.uri.fsPath, 'package.json');
-            if (fs.existsSync(packageJsonPath)) {
-                const pkg = this.createPackageInfo(folder.uri.fsPath, folder.name, '');
-                this.findNestedPackages(pkg, folder.uri.fsPath);
-                rootPackages.push(pkg);
-            } else {
-                // Check subdirectories for packages
-                const subdirs = this.getSubdirectories(folder.uri.fsPath);
-                for (const subdir of subdirs) {
-                    const subdirPackageJson = path.join(subdir, 'package.json');
-                    if (fs.existsSync(subdirPackageJson)) {
-                        const name = path.basename(subdir);
-                        const pkg = this.createPackageInfo(subdir, name, name);
-                        this.findNestedPackages(pkg, subdir);
-                        rootPackages.push(pkg);
+            const repos = this.findAllGitRepos(folder.uri.fsPath);
+            console.log(`[DEBUG] Found ${repos.length} git repositories in ${folder.name}`);
+            allGitRepos.push(...repos);
+        }
+        
+        // Find all package.json files in all workspace folders
+        const allPackagePaths: string[] = [];
+        for (const folder of workspaceFolders) {
+            const packages = this.findAllPackageJsons(folder.uri.fsPath);
+            console.log(`[DEBUG] Found ${packages.length} package.json files in ${folder.name}`);
+            allPackagePaths.push(...packages);
+        }
+
+        console.log(`[DEBUG] Total git repos: ${allGitRepos.length}`);
+        console.log(`[DEBUG] Total package.json files found: ${allPackagePaths.length}`);
+
+        // Build tree from git repos and package paths
+        return this.buildTreeFromReposAndPackages(allGitRepos, allPackagePaths, workspaceFolders);
+    }
+
+    private findAllGitRepos(rootPath: string, maxDepth: number = 10): string[] {
+        const repos: string[] = [];
+        const visited = new Set<string>();
+
+        const scan = (dirPath: string, depth: number) => {
+            if (depth > maxDepth || visited.has(dirPath)) {
+                return;
+            }
+            visited.add(dirPath);
+
+            try {
+                const gitPath = path.join(dirPath, '.git');
+                if (fs.existsSync(gitPath)) {
+                    repos.push(dirPath);
+                    // Don't scan inside this repo's subdirectories for more repos (no nested repos)
+                    return;
+                }
+
+                // Continue scanning subdirectories
+                const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+                for (const entry of entries) {
+                    if (entry.isDirectory() && 
+                        !entry.name.startsWith('.') && 
+                        entry.name !== 'node_modules') {
+                        scan(path.join(dirPath, entry.name), depth + 1);
                     }
                 }
+            } catch (err) {
+                // Skip directories we can't read
+            }
+        };
+
+        scan(rootPath, 0);
+        return repos;
+    }
+
+    private findAllPackageJsons(rootPath: string, maxDepth: number = 10): string[] {
+        const packages: string[] = [];
+        const visited = new Set<string>();
+
+        const scan = (dirPath: string, depth: number) => {
+            if (depth > maxDepth || visited.has(dirPath)) {
+                return;
+            }
+            visited.add(dirPath);
+
+            try {
+                const packageJsonPath = path.join(dirPath, 'package.json');
+                if (fs.existsSync(packageJsonPath) && isValidPackageJson(dirPath)) {
+                    packages.push(dirPath);
+                }
+
+                // Continue scanning subdirectories
+                const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+                for (const entry of entries) {
+                    if (entry.isDirectory() && 
+                        !entry.name.startsWith('.') && 
+                        entry.name !== 'node_modules') {
+                        scan(path.join(dirPath, entry.name), depth + 1);
+                    }
+                }
+            } catch (err) {
+                // Skip directories we can't read
+            }
+        };
+
+        scan(rootPath, 0);
+        return packages;
+    }
+
+    private buildTreeFromReposAndPackages(
+        gitRepos: string[], 
+        packagePaths: string[], 
+        workspaceFolders: readonly vscode.WorkspaceFolder[]
+    ): PackageInfo[] {
+        const pathToPackage = new Map<string, PackageInfo>();
+        const rootPackages: PackageInfo[] = [];
+
+        // Sort git repos by depth (shallowest first)
+        const sortedRepos = gitRepos.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
+        
+        // Sort package paths by depth (shallowest first)
+        const sortedPaths = packagePaths.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
+
+        // Separate packages into those in git repos and those not
+        const packagesInRepos = new Set<string>();
+        const packagesNotInRepos: string[] = [];
+
+        for (const pkgPath of sortedPaths) {
+            const owningRepo = sortedRepos.find(repo => pkgPath.startsWith(repo));
+            if (owningRepo) {
+                packagesInRepos.add(pkgPath);
+            } else {
+                packagesNotInRepos.push(pkgPath);
             }
         }
 
+        console.log(`[DEBUG] Packages in git repos: ${packagesInRepos.size}, outside repos: ${packagesNotInRepos.length}`);
+
+        // Create PackageInfo for each git repo
+        for (const repoPath of sortedRepos) {
+            const folder = workspaceFolders.find(f => repoPath.startsWith(f.uri.fsPath));
+            if (!folder) {continue;}
+
+            const relativePath = path.relative(folder.uri.fsPath, repoPath);
+            const name = path.basename(repoPath);
+            
+            const repoPackageJsonPath = path.join(repoPath, 'package.json');
+            let repoInfo: PackageInfo;
+            
+            if (fs.existsSync(repoPackageJsonPath) && isValidPackageJson(repoPath)) {
+                repoInfo = this.createPackageInfo(repoPath, name, relativePath);
+                console.log(`[DEBUG] Created repo package: ${repoInfo.name} at ${relativePath}`);
+            } else {
+                repoInfo = {
+                    name,
+                    version: '',
+                    path: repoPath,
+                    relativePath,
+                    children: [],
+                    packageManager: detectPackageManager(repoPath),
+                    scripts: []
+                };
+                console.log(`[DEBUG] Created repo node (no package.json): ${name} at ${relativePath}`);
+            }
+            
+            pathToPackage.set(repoPath, repoInfo);
+            rootPackages.push(repoInfo);
+        }
+
+        // Create PackageInfo for packages inside git repos
+        for (const pkgPath of sortedPaths) {
+            if (!packagesInRepos.has(pkgPath) || pathToPackage.has(pkgPath)) {
+                continue;
+            }
+
+            const owningRepo = sortedRepos.find(repo => pkgPath.startsWith(repo + path.sep))!;
+            const relativePath = path.relative(owningRepo, pkgPath);
+            const name = path.basename(pkgPath);
+            const pkg = this.createPackageInfo(pkgPath, name, relativePath);
+            pathToPackage.set(pkgPath, pkg);
+            console.log(`[DEBUG] Created package: ${pkg.name} in repo ${path.basename(owningRepo)}`);
+        }
+
+        // Build parent-child relationships within git repos
+        this.buildTreeWithinRepos(sortedRepos, packagesInRepos, pathToPackage);
+
+        // Handle packages not in git repos - use filesystem structure
+        this.buildTreeFromFilesystem(packagesNotInRepos, workspaceFolders, pathToPackage, rootPackages);
+
+        console.log(`[DEBUG] Built tree with ${rootPackages.length} root packages/repos`);
         return rootPackages;
+    }
+
+    private buildTreeWithinRepos(
+        repos: string[],
+        packagesInRepos: Set<string>,
+        pathToPackage: Map<string, PackageInfo>
+    ): void {
+        const sortedPackages = Array.from(packagesInRepos).sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
+
+        for (const pkgPath of sortedPackages) {
+            if (!pathToPackage.has(pkgPath)) {continue;}
+            
+            const pkg = pathToPackage.get(pkgPath)!;
+            if (pkg.parent) {continue;}
+            
+            const owningRepo = repos.find(repo => pkgPath.startsWith(repo));
+            if (!owningRepo || pkgPath === owningRepo) {continue;}
+
+            let parentPath = path.dirname(pkgPath);
+            let foundParent = false;
+
+            while (parentPath.length >= owningRepo.length && parentPath !== owningRepo) {
+                if (pathToPackage.has(parentPath)) {
+                    const parent = pathToPackage.get(parentPath)!;
+                    pkg.parent = parent;
+                    parent.children.push(pkg);
+                    console.log(`[DEBUG] Added ${pkg.name} as child of ${parent.name}`);
+                    foundParent = true;
+                    break;
+                }
+                parentPath = path.dirname(parentPath);
+            }
+
+            if (!foundParent) {
+                const immediateParent = path.dirname(pkgPath);
+                if (immediateParent !== owningRepo && this.shouldCreateIntermediateNode(immediateParent, owningRepo, sortedPackages)) {
+                    if (!pathToPackage.has(immediateParent)) {
+                        const intermediatePkg = this.createIntermediateNode(immediateParent, owningRepo);
+                        pathToPackage.set(immediateParent, intermediatePkg);
+                        
+                        const repoInfo = pathToPackage.get(owningRepo)!;
+                        intermediatePkg.parent = repoInfo;
+                        repoInfo.children.push(intermediatePkg);
+                    }
+                    
+                    const intermediateNode = pathToPackage.get(immediateParent)!;
+                    pkg.parent = intermediateNode;
+                    intermediateNode.children.push(pkg);
+                    console.log(`[DEBUG] Added ${pkg.name} as child of intermediate ${intermediateNode.name}`);
+                } else {
+                    const repoInfo = pathToPackage.get(owningRepo)!;
+                    pkg.parent = repoInfo;
+                    repoInfo.children.push(pkg);
+                    console.log(`[DEBUG] Added ${pkg.name} as child of repo ${repoInfo.name}`);
+                }
+            }
+        }
+    }
+
+    private buildTreeFromFilesystem(
+        packagePaths: string[],
+        workspaceFolders: readonly vscode.WorkspaceFolder[],
+        pathToPackage: Map<string, PackageInfo>,
+        rootPackages: PackageInfo[]
+    ): void {
+        if (packagePaths.length === 0) {return;}
+
+        console.log(`[DEBUG] Building filesystem-based tree for ${packagePaths.length} packages`);
+
+        // Create PackageInfo for each package
+        for (const pkgPath of packagePaths) {
+            if (pathToPackage.has(pkgPath)) {continue;}
+
+            const folder = workspaceFolders.find(f => pkgPath.startsWith(f.uri.fsPath));
+            if (!folder) {continue;}
+
+            const relativePath = path.relative(folder.uri.fsPath, pkgPath);
+            const name = path.basename(pkgPath);
+            const pkg = this.createPackageInfo(pkgPath, name, relativePath);
+            pathToPackage.set(pkgPath, pkg);
+            console.log(`[DEBUG] Created package (no git): ${pkg.name} at ${relativePath}`);
+        }
+
+        // Group packages by their parent directories and create structure
+        const dirToPackages = new Map<string, string[]>();
+        
+        for (const pkgPath of packagePaths) {
+            const parentDir = path.dirname(pkgPath);
+            if (!dirToPackages.has(parentDir)) {
+                dirToPackages.set(parentDir, []);
+            }
+            dirToPackages.get(parentDir)!.push(pkgPath);
+        }
+
+        // Create intermediate nodes for directories with multiple packages
+        const processedDirs = new Set<string>();
+        
+        for (const [dirPath, packages] of dirToPackages.entries()) {
+            if (packages.length > 1 && !pathToPackage.has(dirPath)) {
+                const folder = workspaceFolders.find(f => dirPath.startsWith(f.uri.fsPath));
+                if (!folder) {continue;}
+
+                const name = path.basename(dirPath);
+                const relativePath = path.relative(folder.uri.fsPath, dirPath);
+                const intermediateNode: PackageInfo = {
+                    name,
+                    version: '',
+                    path: dirPath,
+                    relativePath,
+                    children: [],
+                    packageManager: detectPackageManager(dirPath),
+                    scripts: []
+                };
+                pathToPackage.set(dirPath, intermediateNode);
+                processedDirs.add(dirPath);
+                console.log(`[DEBUG] Created filesystem group: ${name} at ${relativePath}`);
+            }
+        }
+
+        // Build parent-child relationships
+        const sortedPackages = packagePaths.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
+        
+        for (const pkgPath of sortedPackages) {
+            const pkg = pathToPackage.get(pkgPath);
+            if (!pkg || pkg.parent) {continue;}
+
+            const folder = workspaceFolders.find(f => pkgPath.startsWith(f.uri.fsPath));
+            if (!folder) {continue;}
+
+            let parentPath = path.dirname(pkgPath);
+            let foundParent = false;
+
+            while (parentPath.length >= folder.uri.fsPath.length && parentPath !== folder.uri.fsPath) {
+                if (pathToPackage.has(parentPath)) {
+                    const parent = pathToPackage.get(parentPath)!;
+                    pkg.parent = parent;
+                    parent.children.push(pkg);
+                    console.log(`[DEBUG] Added ${pkg.name} as child of ${parent.name} (filesystem)`);
+                    foundParent = true;
+                    break;
+                }
+                parentPath = path.dirname(parentPath);
+            }
+
+            if (!foundParent) {
+                rootPackages.push(pkg);
+                console.log(`[DEBUG] Added ${pkg.name} as root package (filesystem)`);
+            }
+        }
+
+        // Add intermediate nodes that are root-level
+        for (const dirPath of processedDirs) {
+            const node = pathToPackage.get(dirPath);
+            if (node && !node.parent) {
+                rootPackages.push(node);
+                console.log(`[DEBUG] Added ${node.name} as root group (filesystem)`);
+            }
+        }
+    }
+
+    private shouldCreateIntermediateNode(dirPath: string, workspaceRoot: string, allPaths: string[]): boolean {
+        // Create intermediate node if this directory contains multiple packages at the same level
+        const childrenAtThisLevel = allPaths.filter(p => path.dirname(p) === dirPath);
+        return childrenAtThisLevel.length > 1;
+    }
+
+    private createIntermediateNode(dirPath: string, workspaceRoot: string): PackageInfo {
+        const name = path.basename(dirPath);
+        const relativePath = path.relative(workspaceRoot, dirPath);
+        console.log(`[DEBUG] Created intermediate node: ${name} at ${relativePath}`);
+        return {
+            name,
+            version: '',
+            path: dirPath,
+            relativePath,
+            children: [],
+            packageManager: detectPackageManager(dirPath),
+            scripts: []
+        };
     }
 
     private createPackageInfo(pkgPath: string, name: string, relativePath: string): PackageInfo {
@@ -299,68 +627,6 @@ class PackageTreeDataProvider implements vscode.TreeDataProvider<PackageInfo> {
             packageManager,
             scripts
         };
-    }
-
-    private findNestedPackages(parent: PackageInfo, parentPath: string, maxDepth: number = 3, currentDepth: number = 0): void {
-        if (currentDepth >= maxDepth) {
-            return;
-        }
-
-        // Get all subdirectories
-        const subdirs = this.getSubdirectories(parentPath);
-        
-        for (const subdir of subdirs) {
-            const packageJsonPath = path.join(subdir, 'package.json');
-            
-            if (fs.existsSync(packageJsonPath) && isValidPackageJson(subdir)) {
-                // This subdirectory has a valid package.json - add it as a child
-                if (!parent.children.some(c => c.path === subdir)) {
-                    const name = path.basename(subdir);
-                    const relativePath = path.relative(parent.path, subdir);
-                    const pkg = this.createPackageInfo(subdir, name, relativePath);
-                    pkg.parent = parent;
-                    // Recursively find nested packages within this package
-                    this.findNestedPackages(pkg, subdir, maxDepth, currentDepth + 1);
-                    parent.children.push(pkg);
-                }
-            } else {
-                // No package.json here, but check deeper (for structures like packages/group/pkg)
-                this.findNestedPackages(parent, subdir, maxDepth, currentDepth + 1);
-            }
-        }
-
-        // Also check for workspaces defined in package.json
-        try {
-            const packageJson = JSON.parse(fs.readFileSync(path.join(parentPath, 'package.json'), 'utf8'));
-            const workspaces = packageJson.workspaces;
-            if (workspaces) {
-                const workspacePatterns = Array.isArray(workspaces) ? workspaces : workspaces.packages || [];
-                for (const pattern of workspacePatterns) {
-                    // Handle simple patterns like "packages/*"
-                    if (pattern.endsWith('/*')) {
-                        const baseDir = path.join(parentPath, pattern.slice(0, -2));
-                        if (fs.existsSync(baseDir)) {
-                            const workspaceDirs = this.getSubdirectories(baseDir);
-                            for (const wsDir of workspaceDirs) {
-                                const wsPackageJsonPath = path.join(wsDir, 'package.json');
-                                if (fs.existsSync(wsPackageJsonPath) && 
-                                    isValidPackageJson(wsDir) &&
-                                    !parent.children.some(c => c.path === wsDir)) {
-                                    const name = path.basename(wsDir);
-                                    const relativePath = path.relative(parent.path, wsDir);
-                                    const pkg = this.createPackageInfo(wsDir, name, relativePath);
-                                    pkg.parent = parent;
-                                    this.findNestedPackages(pkg, wsDir, maxDepth, currentDepth + 1);
-                                    parent.children.push(pkg);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } catch {
-            // Ignore errors reading package.json
-        }
     }
 
     private getSubdirectories(dirPath: string): string[] {
@@ -427,6 +693,10 @@ class PackageTreeDataProvider implements vscode.TreeDataProvider<PackageInfo> {
 
     deselectAll(): void {
         this.checkedPackages.clear();
+        this._onDidChangeTreeData.fire();
+    }
+
+    fireCheckboxChange(): void {
         this._onDidChangeTreeData.fire();
     }
     
@@ -783,6 +1053,67 @@ export function activate(context: vscode.ExtensionContext) {
         terminal.show();
     });
 
+    const selectOnlyThisCommand = vscode.commands.registerCommand('multi-repo-pm.selectOnlyThis', async (pkg: PackageInfo) => {
+        if (!pkg) { return; }
+        
+        treeDataProvider.deselectAll();
+        treeDataProvider.setChecked(pkg, true);
+        treeDataProvider.fireCheckboxChange();
+    });
+
+    const selectOnlyThisGroupCommand = vscode.commands.registerCommand('multi-repo-pm.selectOnlyThisGroup', async (pkg: PackageInfo) => {
+        if (!pkg) { return; }
+        
+        // Find all packages in the same parent group
+        const allPackages = treeDataProvider.getAllPackages();
+        const parentGroup = pkg.parent;
+        
+        treeDataProvider.deselectAll();
+        
+        if (parentGroup) {
+            // Select all in the same parent group
+            const groupPackages = allPackages.filter(p => p.parent === parentGroup);
+            groupPackages.forEach(p => treeDataProvider.setChecked(p, true));
+        } else {
+            // No parent, select only this root package and its children
+            treeDataProvider.setChecked(pkg, true);
+            const collectDescendants = (p: PackageInfo) => {
+                p.children.forEach(child => {
+                    treeDataProvider.setChecked(child, true);
+                    collectDescendants(child);
+                });
+            };
+            collectDescendants(pkg);
+        }
+        
+        treeDataProvider.fireCheckboxChange();
+    });
+
+    const deselectOthersCommand = vscode.commands.registerCommand('multi-repo-pm.deselectOthers', async (pkg: PackageInfo) => {
+        if (!pkg) { return; }
+        
+        const allPackages = treeDataProvider.getAllPackages();
+        
+        // Collect this package and its descendants
+        const toKeepSelected = new Set<string>();
+        const addDescendants = (p: PackageInfo) => {
+            toKeepSelected.add(p.path);
+            p.children.forEach(child => addDescendants(child));
+        };
+        addDescendants(pkg);
+        
+        // Deselect all others
+        allPackages.forEach(p => {
+            if (!toKeepSelected.has(p.path)) {
+                treeDataProvider.setChecked(p, false);
+            }
+        });
+        
+        treeDataProvider.fireCheckboxChange();
+    });
+
+
+
     context.subscriptions.push(
         treeView,
         outputChannel,
@@ -808,7 +1139,10 @@ export function activate(context: vscode.ExtensionContext) {
         auditSingleCommand,
         runScriptSingleCommand,
         customCommandSingleCommand,
-        openTerminalCommand
+        openTerminalCommand,
+        selectOnlyThisCommand,
+        selectOnlyThisGroupCommand,
+        deselectOthersCommand
     );
 }
 

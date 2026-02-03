@@ -32,7 +32,13 @@
       "properties": {
         "multiRepoPM.preferredPackageManager": {
           "type": "string",
-          "enum": ["auto", "npm", "yarn", "pnpm", "bun"],
+          "enum": [
+            "auto",
+            "npm",
+            "yarn",
+            "pnpm",
+            "bun"
+          ],
           "default": "auto",
           "description": "Preferred package manager. 'auto' detects from lock files."
         },
@@ -163,6 +169,46 @@
         "command": "multi-repo-pm.openTerminal",
         "title": "Open Terminal Here",
         "icon": "$(terminal-bash)"
+      },
+      {
+        "command": "multi-repo-pm.revealInExplorer",
+        "title": "Reveal in Explorer",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "multi-repo-pm.selectOnlyThis",
+        "title": "Select Only This",
+        "icon": "$(check)"
+      },
+      {
+        "command": "multi-repo-pm.selectOnlyThisGroup",
+        "title": "Select Only This Group",
+        "icon": "$(check)"
+      },
+      {
+        "command": "multi-repo-pm.deselectOthers",
+        "title": "Deselect Others",
+        "icon": "$(close)"
+      },
+      {
+        "command": "multi-repo-pm.revealInExplorer",
+        "title": "Reveal in Explorer",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "multi-repo-pm.selectOnlyThis",
+        "title": "Select Only This",
+        "icon": "$(check)"
+      },
+      {
+        "command": "multi-repo-pm.selectOnlyThisGroup",
+        "title": "Select Only This Group",
+        "icon": "$(check)"
+      },
+      {
+        "command": "multi-repo-pm.deselectOthers",
+        "title": "Deselect Others",
+        "icon": "$(close)"
       }
     ],
     "viewsContainers": {
@@ -306,6 +352,26 @@
           "command": "multi-repo-pm.openTerminal",
           "when": "view == multiRepoPackages && viewItem == package",
           "group": "4_terminal@1"
+        },
+        {
+          "command": "multi-repo-pm.revealInExplorer",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "inline@4"
+        },
+        {
+          "command": "multi-repo-pm.selectOnlyThis",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "5_selection@1"
+        },
+        {
+          "command": "multi-repo-pm.selectOnlyThisGroup",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "5_selection@2"
+        },
+        {
+          "command": "multi-repo-pm.deselectOthers",
+          "when": "view == multiRepoPackages && viewItem == package",
+          "group": "5_selection@3"
         }
       ]
     }
@@ -319,19 +385,21 @@
     "watch-tests": "tsc -p . -w --outDir out",
     "pretest": "npm run compile-tests && npm run compile && npm run lint",
     "lint": "eslint src",
-    "test": "vscode-test"
+    "test": "vscode-test",
+    "deploy": "vsce publish"
   },
   "devDependencies": {
-    "@types/vscode": "^1.108.1",
     "@types/mocha": "^10.0.10",
     "@types/node": "22.x",
-    "typescript-eslint": "^8.52.0",
-    "eslint": "^9.39.2",
-    "typescript": "^5.9.3",
-    "ts-loader": "^9.5.4",
-    "webpack": "^5.104.1",
-    "webpack-cli": "^6.0.1",
+    "@types/vscode": "^1.108.1",
     "@vscode/test-cli": "^0.0.12",
-    "@vscode/test-electron": "^2.5.2"
+    "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "3.7.1",
+    "eslint": "^9.39.2",
+    "ts-loader": "^9.5.4",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.52.0",
+    "webpack": "^5.104.1",
+    "webpack-cli": "^6.0.1"
   }
 }
